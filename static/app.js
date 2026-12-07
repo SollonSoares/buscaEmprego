@@ -1,4 +1,6 @@
 const state = {
+  staticMode: false,
+  staticData: null,
   presets: [],
   terms: [
     "Merendeiro(a)",
@@ -11,6 +13,7 @@ const state = {
   quickLinks: [],
 };
 
+const STORAGE_KEY = "busca_emprego_saved_v1";
 const el = (id) => document.getElementById(id);
 
 function escapeHtml(str) {
@@ -19,6 +22,100 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function norm(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function expandVariantsLocal(terms, includeVariants) {
+  const out = [];
+  const seen = new Set();
+  const add = (v) => {
+    const clean = v.trim();
+    const k = norm(clean);
+    if (clean && !seen.has(k)) {
+      seen.add(k);
+      out.push(clean);
+    }
+  };
+  for (const t of terms) {
+    add(t);
+    if (!includeVariants) continue;
+    if (t.toLowerCase().includes("(a)")) {
+      add(t.replace(/\(a\)/gi, ""));
+      add(t.replace(/o\(a\)/gi, "a").replace(/\(a\)/gi, "a"));
+    }
+    if (norm(t).endsWith(" escolar")) {
+      const root = t.slice(0, -" escolar".length).trim();
+      add(root.replace(/\(a\)/gi, ""));
+      add(root.replace(/o\(a\)/gi, "a").replace(/\(a\)/gi, "a"));
+    }
+  }
+  return out;
+}
+
+function buildQuickLinksLocal(terms, city, uf) {
+  const loc = [city, uf].filter(Boolean).join(" ").trim();
+  const shortTerms = terms.slice(0, 4).map((t) => t.replace(/\(a\)/gi, "").trim()).filter(Boolean);
+  const orBlock = shortTerms.length ? shortTerms.map((t) => `"${t}"`).join(" OR ") : '"Merendeiro"';
+  const first = shortTerms[0] || "Merendeira";
+  const gUrl = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+
+  return [
+    {
+      label: "Editais em PDF (Google)",
+      channel: "PDF / Editais",
+      description: "Busca direta por editais oficiais e anexos de cargos em PDF.",
+      url: gUrl(`(${orBlock}) edital 2026 filetype:pdf ${loc}`.trim()),
+    },
+    {
+      label: "Telegram (Canais Públicos)",
+      channel: "Telegram",
+      description: "Busca postagens em canais públicos do Telegram (t.me/s/).",
+      url: gUrl(`site:t.me/s (${orBlock}) ${loc}`.trim()),
+    },
+    {
+      label: "Grupos WhatsApp de Vagas",
+      channel: "WhatsApp",
+      description: "Localiza convites e divulgações públicas de grupos de vagas no WhatsApp.",
+      url: gUrl(`(site:chat.whatsapp.com OR "grupo whatsapp" vagas) (${orBlock}) ${loc}`.trim()),
+    },
+    {
+      label: "Gupy (Empresas Terceirizadas)",
+      channel: "Gupy",
+      description: "Vagas corporativas e terceirizadas hospedadas na plataforma Gupy.",
+      url: gUrl(`site:gupy.io (${orBlock}) ${loc}`.trim()),
+    },
+    {
+      label: "Indeed Brasil",
+      channel: "Indeed",
+      description: "Busca direta no Indeed com os termos selecionados e localização.",
+      url: `https://br.indeed.com/jobs?q=${encodeURIComponent(first)}&l=${encodeURIComponent(loc)}`,
+    },
+    {
+      label: "Trabalha Brasil",
+      channel: "Trabalha Brasil",
+      description: "Busca no portal Trabalha Brasil por vagas operacionais e escolares.",
+      url: `https://www.trabalhabrasil.com.br/vagas-empregos/${encodeURIComponent(first.toLowerCase().replace(/\s+/g, "-"))}`,
+    },
+    {
+      label: "Querido Diário (Diários Oficiais)",
+      channel: "Diários Oficiais",
+      description: "Busca nomeações, contratos e processos seletivos em Diários Oficiais municipais.",
+      url: `https://queridodiario.ok.org.br/pesquisa?querystring=${encodeURIComponent(`"${first}" ${loc}`.trim())}`,
+    },
+    {
+      label: "PNCP (Contratos & Terceirização)",
+      channel: "PNCP",
+      description: "Licitações de alimentação escolar e fornecimento de mão de obra no PNCP.",
+      url: `https://pncp.gov.br/app/editais?q=${encodeURIComponent(`alimentacao escolar ${loc}`.trim())}`,
+    },
+  ];
 }
 
 function renderChips() {
@@ -52,7 +149,6 @@ function addTerm(raw) {
 async function init() {
   renderChips();
 
-  // Tabs
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
@@ -62,7 +158,6 @@ async function init() {
     });
   });
 
-  // Term input
   el("term-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === ",") {
       e.preventDefault();
@@ -75,11 +170,25 @@ async function init() {
   el("local-filter").addEventListener("input", renderResults);
   el("category-filter").addEventListener("change", renderResults);
 
-  // Load presets & UFs
-  const res = await fetch("/api/presets");
-  const data = await res.json();
-  state.presets = data.presets || [];
+  el("btn-export-csv").addEventListener("click", (e) => {
+    if (!state.staticMode) return;
+    e.preventDefault();
+    exportSavedCsvLocal();
+  });
 
+  let data = null;
+  try {
+    const res = await fetch("/api/presets");
+    if (!res.ok) throw new Error("API unavailable");
+    data = await res.json();
+  } catch {
+    state.staticMode = true;
+    const sRes = await fetch("./data/latest.json");
+    state.staticData = await sRes.json();
+    data = { presets: state.staticData.presets || [], ufs: state.staticData.ufs || [] };
+  }
+
+  state.presets = data.presets || [];
   const presetSel = el("preset-select");
   state.presets.forEach((p) => {
     const opt = document.createElement("option");
@@ -118,19 +227,55 @@ async function runSearch() {
   }
   const btn = el("btn-search");
   const status = el("search-status");
+  const city = el("city-input").value.trim();
+  const uf = el("uf-select").value.trim();
+  const categories = getSelectedCategories();
+  const includeVariants = el("expand-variants").checked;
+
+  if (state.staticMode) {
+    const variants = expandVariantsLocal(state.terms, includeVariants);
+    const normVariants = variants.map(norm).filter(Boolean);
+    const allItems = (state.staticData && state.staticData.results) || [];
+    const filtered = allItems.filter((item) => {
+      if (!categories.includes(item.category)) return false;
+      const hay = norm(`${item.title} ${item.company_or_org} ${item.location} ${item.uf} ${item.snippet} ${(item.matched_terms || []).join(" ")}`);
+      if (uf && norm(item.uf) !== norm(uf) && !hay.includes(norm(uf))) {
+        if (!(uf.toUpperCase() === "DF" && hay.includes("brasilia"))) return false;
+      }
+      if (city && !hay.includes(norm(city))) return false;
+      if (normVariants.length && !normVariants.some((v) => hay.includes(v))) return false;
+      return true;
+    });
+
+    const data = {
+      expanded_variants: variants,
+      sources: state.staticData.sources || [],
+      results: filtered,
+      quick_links: buildQuickLinksLocal(state.terms, city, uf),
+      total: filtered.length,
+    };
+    state.results = data.results;
+    state.quickLinks = data.quick_links;
+    renderDiagnostics(data);
+    renderResults();
+    renderQuickLinks();
+    status.textContent = `Modo GitHub Pages (snapshot de ${state.staticData.generated_at}): ${data.total} resultado(s).`;
+    return;
+  }
+
   btn.disabled = true;
   status.textContent = "Consultando editais, PNCP, InfoJobs, Catho, Telegram e Web...";
 
   const payload = {
     terms: state.terms,
-    city: el("city-input").value.trim(),
-    uf: el("uf-select").value.trim(),
-    categories: getSelectedCategories(),
+    city,
+    uf,
+    categories,
     telegram_channels: el("tg-channels")
       .value.split(",")
       .map((s) => s.trim())
       .filter(Boolean),
-    include_gender_variants: el("expand-variants").checked,
+    include_gender_variants: includeVariants,
     max_per_source: 25,
   };
 
@@ -234,11 +379,18 @@ function renderResults() {
     btn.addEventListener("click", async () => {
       const job = state.results.find((x) => x.id === btn.dataset.id);
       if (!job) return;
-      await fetch("/api/saved", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...job, status: "Salva", notes: "" }),
-      });
+      const item = { ...job, status: "Salva", notes: "" };
+      if (state.staticMode) {
+        const cur = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        if (!cur.some((x) => x.id === item.id)) cur.unshift(item);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cur));
+      } else {
+        await fetch("/api/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+      }
       await loadSaved();
       renderResults();
     });
@@ -262,9 +414,26 @@ function renderQuickLinks() {
     .join("");
 }
 
+function exportSavedCsvLocal() {
+  const rows = [["Status", "Cargo/Título", "Órgão/Empresa", "Local", "UF", "Salário", "Fonte", "Tipo", "Data", "Notas", "Link"]];
+  for (const j of state.saved) {
+    rows.push([j.status, j.title, j.company_or_org, j.location, j.uf, j.salary, j.source, j.contract_type, j.published_at, j.notes, j.url]);
+  }
+  const csv = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v || "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "vagas_salvas.csv";
+  a.click();
+}
+
 async function loadSaved() {
-  const res = await fetch("/api/saved");
-  state.saved = await res.json();
+  if (state.staticMode) {
+    state.saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  } else {
+    const res = await fetch("/api/saved");
+    state.saved = await res.json();
+  }
   el("saved-count").textContent = state.saved.length;
   renderSaved();
 }
@@ -311,11 +480,15 @@ function renderSaved() {
       if (!item) return;
       item.status = card.querySelector(".saved-status").value;
       item.notes = card.querySelector(".saved-notes").value;
-      await fetch("/api/saved", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(item),
-      });
+      if (state.staticMode) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+      } else {
+        await fetch("/api/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+      }
       btn.textContent = "Salvo ✓";
       setTimeout(() => (btn.textContent = "Atualizar"), 1200);
     });
@@ -324,7 +497,13 @@ function renderSaved() {
   list.querySelectorAll(".btn-del-saved").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const card = btn.closest(".job-card");
-      await fetch(`/api/saved/${encodeURIComponent(card.dataset.savedId)}`, { method: "DELETE" });
+      const id = card.dataset.savedId;
+      if (state.staticMode) {
+        state.saved = state.saved.filter((x) => x.id !== id);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+      } else {
+        await fetch(`/api/saved/${encodeURIComponent(id)}`, { method: "DELETE" });
+      }
       await loadSaved();
       renderResults();
     });
