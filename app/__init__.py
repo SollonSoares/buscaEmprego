@@ -1,0 +1,1 @@
+"""BuscaEmprego package."""

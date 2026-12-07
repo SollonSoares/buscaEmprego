@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BuscaEmprego — Radar de Editais, Terceirizadas &amp; Vagas</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">BE</div>
+        <div>
+          <h1>BuscaEmprego</h1>
+          <p class="subtitle">Radar de Editais, Contratos Terceirizados, Portais CLT &amp; Telegram</p>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="search" type="button">Buscar Vagas</button>
+        <button class="tab" data-tab="quick" type="button">PDF, WhatsApp &amp; Portais</button>
+        <button class="tab" data-tab="saved" type="button">Salvas <span id="saved-count" class="pill-count">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: SEARCH -->
+    <section id="tab-search" class="tab-panel active">
+      <div class="panel search-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Configuração da Busca</h2>
+            <p class="muted">Nomenclaturas neutras expandidas automaticamente para editais e empresas terceirizadas.</p>
+          </div>
+          <div class="preset-box">
+            <label for="preset-select">Perfil de Busca</label>
+            <select id="preset-select"></select>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field field-wide">
+            <label>Cargos / Nomenclaturas (pressione Enter para adicionar)</label>
+            <div class="chips-input-wrap" id="chips-wrap">
+              <div id="term-chips" class="chips-list"></div>
+              <input id="term-input" type="text" placeholder="Ex: Auxiliar de Cozinha, Copeiro(a)..." />
+            </div>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="expand-variants" checked />
+              <span>Expandir variações de gênero e sinônimos (ex: Merendeiro / Merendeira / Cozinheira)</span>
+            </label>
+          </div>
+
+          <div class="field">
+            <label for="uf-select">Estado (UF)</label>
+            <select id="uf-select">
+              <option value="">Todo o Brasil</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="city-input">Cidade / Município (opcional)</label>
+            <input id="city-input" type="text" placeholder="Ex: Campinas, Curitiba, Recife..." />
+          </div>
+        </div>
+
+        <div class="sources-row">
+          <span class="sources-label">Fontes:</span>
+          <label class="source-check"><input type="checkbox" name="category" value="concursos" checked /> Concursos &amp; PSS (PCI / Concursos no Brasil)</label>
+          <label class="source-check"><input type="checkbox" name="category" value="contratos_diarios" checked /> Licitações PNCP (Terceirizadas)</label>
+          <label class="source-check"><input type="checkbox" name="category" value="portais_clt" checked /> Portais CLT (InfoJobs / Catho)</label>
+          <label class="source-check"><input type="checkbox" name="category" value="web_telegram_wpp" checked /> Telegram &amp; Web / PDFs</label>
+        </div>
+
+        <details class="advanced-box">
+          <summary>Canais públicos do Telegram e opções avançadas</summary>
+          <div class="advanced-inner">
+            <div class="field">
+              <label for="tg-channels">Canais públicos do Telegram (`t.me/s/...`, separados por vírgula)</label>
+              <input id="tg-channels" type="text" value="pciconcursos, concursos_brasil, vagasempregosbrasil" />
+            </div>
+          </div>
+        </details>
+
+        <div class="actions-row">
+          <button id="btn-search" class="btn btn-primary" type="button">Buscar Vagas Agora</button>
+          <span id="search-status" class="muted"></span>
+        </div>
+      </div>
+
+      <!-- VARIANT PREVIEW & SOURCE HEALTH -->
+      <div id="diagnostics-bar" class="diagnostics hidden">
+        <div id="variants-preview" class="variants-preview"></div>
+        <div id="source-statuses" class="source-statuses"></div>
+      </div>
+
+      <!-- RESULT FILTER BAR -->
+      <div id="results-toolbar" class="results-toolbar hidden">
+        <div class="results-summary">
+          <strong id="results-count">0</strong> resultados encontrados
+        </div>
+        <div class="filter-controls">
+          <input id="local-filter" type="text" placeholder="Filtrar nos resultados (cidade, empresa, termo)..." />
+          <select id="category-filter">
+            <option value="all">Todas as categorias</option>
+            <option value="concursos">Concursos / PSS</option>
+            <option value="portais_clt">CLT / Terceirizadas</option>
+            <option value="contratos_diarios">Licitações PNCP</option>
+            <option value="web_telegram_wpp">Telegram / Web / PDF</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- RESULTS LIST -->
+      <div id="results-list" class="results-list"></div>
+    </section>
+
+    <!-- TAB 2: QUICK LINKS (PDF, WPP, TELEGRAM, DIARIOS, PORTALS) -->
+    <section id="tab-quick" class="tab-panel">
+      <div class="panel">
+        <h2>Buscas Diretas: PDFs, Telegram, WhatsApp &amp; Portais Extras</h2>
+        <p class="muted">
+          Estes atalhos usam automaticamente os cargos, cidade e estado preenchidos na aba <strong>Buscar Vagas</strong> para abrir buscas avançadas em fontes que exigem navegação direta (grupos de WhatsApp, Google `filetype:pdf`, Gupy, Indeed, Querido Diário).
+        </p>
+        <div id="quick-links-grid" class="quick-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SAVED JOBS -->
+    <section id="tab-saved" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Vagas Salvas &amp; Acompanhamento</h2>
+            <p class="muted">Salve editais e vagas para acompanhar inscrições, provas e entrevistas.</p>
+          </div>
+          <a class="btn btn-secondary" href="/api/saved/export.csv">Exportar CSV</a>
+        </div>
+        <div id="saved-list" class="results-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
